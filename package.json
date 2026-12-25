@@ -1,0 +1,11 @@
+{
+  "name": "square-land",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Square Land — 2D-прототип пространственной головоломки (GDD v2): линии, очки, экраны",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/run.mjs"
+  }
+}

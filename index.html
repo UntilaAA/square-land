@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Square Land</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>%F0%9F%8F%A0</text></svg>">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Главное меню (GDD §6.1) -->
+    <section id="screen-menu" class="screen active">
+      <h1 class="title">Square Land</h1>
+      <p class="subtitle">Пространственная головоломка и градостроительный симулятор</p>
+      <div class="menu-deco" aria-hidden="true">🏠 🌳 🌸  🦆</div>
+      <div class="menu-buttons">
+        <button id="btn-play" class="btn btn-primary">Играть</button>
+      </div>
+    </section>
+
+    <!-- Выбор уровня (GDD §6.2) -->
+    <section id="screen-levels" class="screen">
+      <h2>Выбор уровня</h2>
+      <div id="level-list"></div>
+      <button class="btn btn-back" id="btn-levels-back">Назад</button>
+    </section>
+
+    <!-- Игровой экран (GDD §6.3) -->
+    <section id="screen-game" class="screen">
+      <div id="game-wrap">
+        <canvas id="game" width="560" height="790"></canvas>
+        <!-- Экран завершения уровня (GDD §3.5, §6.4): поле остаётся видимым -->
+        <div id="end-overlay" class="hidden">
+          <div class="end-panel">
+            <div id="end-title"></div>
+            <div id="end-score"></div>
+            <div id="end-target"></div>
+            <div class="end-buttons">
+              <button id="btn-end-restart" class="btn">Начать заново</button>
+              <button id="btn-end-next" class="btn btn-primary">Следующий уровень</button>
+            </div>
+          </div>
+        </div>
+        <!-- Выход в меню и перезапуск: иконки в углах поля -->
+        <button id="btn-game-menu" class="btn btn-icon" title="В меню" aria-label="В меню">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10.5L12 3l9 7.5" />
+            <path d="M5 9.5V21h14V9.5" />
+            <path d="M10 21v-6h4v6" />
+          </svg>
+        </button>
+        <button id="btn-game-restart" class="btn btn-icon" title="Заново" aria-label="Заново">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="1 4 1 10 7 10" />
+            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+          </svg>
+        </button>
+      </div>
+    </section>
+  </div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
