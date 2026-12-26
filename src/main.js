@@ -12,7 +12,7 @@ import {
   isUnlocked,
   nextLevelId,
 } from './levels.js';
-import { createGameState, beginLineDrawing, confirmLine, cancelLineDrawing, clearCurrentLine, inspectCell, linePointerStep, beginLineGesture, toggleSlot, placeBlock } from './game.js';
+import { createGameState, confirmLine, clearCurrentLine, inspectCell, linePointerStep, beginLineGesture, toggleSlot, placeBlock } from './game.js';
 import { VIEW, render, hitTest, boardRect } from './render.js';
 import { nearestVertex } from './lines.js';
 import { attachInput } from './input.js';
@@ -139,10 +139,15 @@ const input = attachInput(canvas, {
   isDrawing: (x, y) => {
     const s = activeState();
     if (!s || s.status !== 'playing') return false;
-    // Рисование линии начинается только нажатием на поле: тапы по карточке
-    // линии (выбор/снятие выбора) не должны превращаться в жест рисования
+    // Рисование линии начинается только у поля — с допуском в полклетки:
+    // вершины и обводка внешней границы лежат на самом крае поля, поэтому
+    // нажатие «сразу по границе» (в том числе на обводке или чуть за её
+    // пределами) тоже начинает жест; тапы по карточкам и кнопкам дальше
+    // от поля (карточка линии и слоты — снизу) в допуск не попадают
     const b = boardRect(s);
-    const onBoard = x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+    const m = (b.w / s.width) * 0.5;
+    const onBoard =
+      x >= b.x - m && x < b.x + b.w + m && y >= b.y - m && y < b.y + b.h + m;
     if (!onBoard) return false;
     // Линия выбрана (кнопка «Проложить/Провести/Поставить» или карточка момента)
     return Boolean(s.activeLine) && Boolean(s.editors[s.activeLine]);
@@ -173,11 +178,6 @@ const input = attachInput(canvas, {
     if (hit.type === 'slot') {
       // Повторное нажатие на выбранный слот снимает выбор
       toggleSlot(s, hit.index);
-    } else if (hit.type === 'lineCard') {
-      // Момент линии: карточка нажимается как блок — выбор и повторное
-      // нажатие снимают выбор; выбранную линию проводят на поле
-      if (s.activeLine === s.pendingLine) cancelLineDrawing(s);
-      else beginLineDrawing(s, s.pendingLine);
     } else if (hit.type === 'lineConfirm') {
       // Canvas-кнопка справа от карточки: подтвердить проведённую линию
       if (confirmLine(s)) input.resetDrawing();

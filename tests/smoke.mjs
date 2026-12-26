@@ -86,10 +86,11 @@ const setArea = (s, cells) => {
   assert.equal(s.nextPair.length, 2);
   assert.ok([...s.pair, ...s.nextPair].every((id) => level.blockPool.includes(id)));
   // План линий: доступные типы из конфига, отсортированы по порогу
-  assert.deepEqual(s.linePlan.map((p) => p.type), ['road', 'river']);
+  assert.deepEqual(s.linePlan.map((p) => p.type), ['road', 'river', 'fence']);
   assert.deepEqual(s.linePlan.map((p) => p.after), [
     level.lines.road.afterPlacements,
     level.lines.river.afterPlacements,
+    level.lines.fence.afterPlacements,
   ]);
   assert.ok(s.linePlan.every((p) => !p.unlocked && !p.done));
   // Начальные блоки из level1.json (cells[y][x])
@@ -228,6 +229,8 @@ const setArea = (s, cells) => {
   assert.ok(!s.linePlan.find((p) => p.type === 'river').unlocked, 'река ещё закрыта');
   // Момент открытия линии: блоки недоступны, только провести или пропустить
   assert.equal(s.pendingLine, 'road');
+  // Линия сразу в фокусе: рисовать можно без выбора карточки
+  assert.equal(s.activeLine, 'road');
   assert.equal(selectSlot(s, 0), false);
   assert.equal(placeBlock(s, 0, 8, blocksById), false);
 
@@ -245,11 +248,10 @@ const setArea = (s, cells) => {
   // Пока линия проводится, блоки не размещаются и слоты не выбираются
   assert.equal(placeBlock(s, 0, 8, blocksById), false);
   assert.equal(selectSlot(s, 0), false);
-  // Рёбра на границе поля запрещены
-  assert.equal(extendLine(s, { o: 'h', x: 0, y: 0 }), 'boundary');
+  // Рёбра на границе поля разрешены: дорога может идти по верхней границе
+  assert.equal(extendLine(s, { o: 'h', x: 0, y: 0 }), 'extend');
+  assert.equal(extendLine(s, { o: 'h', x: 1, y: 0 }), 'extend');
   // Проведение и подтверждение
-  assert.equal(extendLine(s, { o: 'h', x: 2, y: 2 }), 'extend');
-  assert.equal(extendLine(s, { o: 'h', x: 3, y: 2 }), 'extend');
   const movesBefore = s.movesLeft;
   assert.equal(confirmLine(s), true);
   assert.equal(s.lines.road.length, 2);
@@ -291,6 +293,7 @@ const setArea = (s, cells) => {
   assert.equal(s.pendingLine, 'road');
   assert.equal(skipLinePrompt(s), true);
   assert.equal(s.pendingLine, null);
+  assert.equal(s.activeLine, null, 'пропуск момента снимает фокус линии');
   assert.equal(skipLinePrompt(s), false); // повторять нечего
   // Блоки снова доступны
   const cell = firstEmpty(s);
@@ -301,7 +304,7 @@ const setArea = (s, cells) => {
   assert.equal(beginLineDrawing(s, 'road'), true);
 }
 
-// 6. Вершинный шаг рисования: следование, обрезка, стирание
+// 6. Вершинный шаг рисования: следование, шаг назад, игнор своих вершин
 {
   const s = newGame();
   unlock(s, 'road');
@@ -310,12 +313,18 @@ const setArea = (s, cells) => {
   assert.equal(linePointerStep(s, [3, 2]), 'extend');
   assert.equal(linePointerStep(s, [3, 3]), 'extend');
   assert.equal(linePointerStep(s, [4, 3]), 'extend');
-  // Касание промежуточной вершины — обрезка до неё
-  assert.equal(linePointerStep(s, [3, 3]), 'cut');
+  // Касание текущего конца — ничего
+  assert.equal(linePointerStep(s, [4, 3]), null);
+  assert.equal(s.editors.road.edges.length, 3);
+  // Касание вершины прямо перед концом — шаг назад: линия ведётся обратно
+  assert.equal(linePointerStep(s, [3, 3]), 'retract');
   assert.equal(s.editors.road.edges.length, 2);
-  // Касание начала — стирание
-  assert.equal(linePointerStep(s, [2, 2]), 'clear');
-  assert.equal(s.editors.road.edges.length, 0);
+  // Касания начала и середины оставшейся линии игнорируются: не обрывают
+  assert.equal(linePointerStep(s, [2, 2]), null);
+  assert.equal(s.editors.road.edges.length, 2);
+  // Продолжение вперёд работает как обычно
+  assert.equal(linePointerStep(s, [3, 4]), 'extend');
+  assert.equal(s.editors.road.edges.length, 3);
 }
 
 // 6b. Разные линии: пересекать можно, поворачивать в одной точке — нельзя
@@ -417,6 +426,32 @@ const setArea = (s, cells) => {
   assert.equal(linePointerStep(s, [3, 2]), 'extend'); // касание чужого поворота, свой ещё нет
   assert.equal(linePointerStep(s, [3, 1]), 'blocked'); // забор поворачивает в (3,2)
   assert.equal(s.message, 'Линии не могут поворачивать в одной точке');
+}
+
+// 7c. Забор обязательно замкнут: открытый не подтверждается, без уведомления
+{
+  const lvlF = {
+    ...level,
+    lines: {
+      ...level.lines,
+      fence: { available: true, maxLength: 8, afterPlacements: 1 },
+    },
+  };
+  const s = newGame(lvlF);
+  unlock(s, 'fence');
+  assert.equal(beginLineDrawing(s, 'fence'), true);
+  assert.equal(extendLine(s, { o: 'h', x: 2, y: 2 }), 'extend');
+  assert.equal(extendLine(s, { o: 'v', x: 3, y: 2 }), 'extend');
+  const movesBefore = s.movesLeft;
+  assert.equal(confirmLine(s), false, 'открытый забор не подтверждается');
+  assert.equal(s.message, null, 'отказ без уведомления');
+  assert.equal(s.movesLeft, movesBefore);
+  assert.equal(s.fences.length, 0);
+  // Замкнуть петлю 2×2 — подтверждение succeeds
+  assert.equal(extendLine(s, { o: 'h', x: 2, y: 3 }), 'extend');
+  assert.equal(extendLine(s, { o: 'v', x: 2, y: 2 }), 'extend');
+  assert.equal(confirmLine(s), true);
+  assert.equal(s.fences.length, 1);
 }
 
 // 8. Уровень завершается при исчерпании ходов; после — действия невозможны

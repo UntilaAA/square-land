@@ -42,16 +42,6 @@ export function cellEdges(x, y) {
 
 const vk = (p) => `${p[0]},${p[1]}`;
 
-/**
- * Лежит ли ребро на внешней границе поля. Такие рёбра запрещены: линии
- * проводятся только по внутренним границам клеток (дорога/река/забор).
- * Если размер поля редактору не задан, проверка отключена.
- */
-export function isBoundaryEdge(edge, ed) {
-  if (!ed.width || !ed.height) return false;
-  return edge.o === 'h' ? edge.y === 0 || edge.y === ed.height : edge.x === 0 || edge.x === ed.width;
-}
-
 // Ребро между двумя вершинами сетки (вершины должны быть смежны)
 function edgeBetween(a, b) {
   if (a[1] === b[1]) return { o: 'h', x: Math.min(a[0], b[0]), y: a[1] };
@@ -103,22 +93,14 @@ function headVertices(ed) {
   return edgeVertices(last).filter((p) => !prevKeys.has(vk(p)));
 }
 
-// «Начальный конец» линии — вершина первого ребра, дальше которой линия ещё
-// не проходила (нужна для замыкания петли забором)
-function startVertex(ed) {
-  if (ed.edges.length < 2) return null;
-  const secondKeys = new Set(edgeVertices(ed.edges[1]).map(vk));
-  return edgeVertices(ed.edges[0]).find((p) => !secondKeys.has(vk(p))) ?? null;
-}
-
 /**
  * Редактор текущей линии. Правила GDD §4.2:
  * - одна непрерывная линия одним отрезком, может изгибаться;
  * - длина не больше maxLength; нельзя делить длину на несколько отрезков;
  * - линия не может пересекаться сама с собой (без петель и «звёзд»);
- * - линия не проводится по внешней границе поля (width/height в opts);
- * - отмена — движением к любой уже пройденной вершине (линия обрезается
- *   до неё) либо кнопкой «Очистить» (флаги retracted/cleared).
+ * - движение по своим вершинам линию не обрывает и не стирает; шаг назад —
+ *   касание вершины перед текущим концом (отменяет последнее ребро);
+ *   сброс целиком — кнопка «Очистить»;
  *
  * allowLoop: линия разрешает замкнуть петлю (только забор — его длина выдаётся
  * под замыкание за один раз; дорога и река петли не замыкают).
@@ -134,24 +116,22 @@ export function createLineEditor(maxLength, opts = {}) {
     height: opts.height ?? null,
     firstVertex: null, // вершина старта первого ребра (для обхода пути)
     startPending: null, // вершина, начатая в текущем жесте (линия пуста)
-    noRestart: false, // линия стерта в текущем жесте: заново — только со нового нажатия
+    closedEdge: null, // ключ ребра, которым замкнута петля (забор), или null
   };
 }
 
 /**
  * Попробовать добавить ребро в линию.
  * Возвращает: 'extend' | 'retract' | 'same' | 'repeat' | 'disjoint' | 'cross'
- * | 'boundary' | 'limit'
+ * | 'limit'
  */
 export function editorTryExtend(ed, edge) {
   const n = ed.edges.length;
 
-  // Рёбра на внешней границе поля запрещены
-  if (isBoundaryEdge(edge, ed)) return 'boundary';
-
   // Отмена: ребро равно предпоследнему — откатываем шаг назад
   if (n >= 2 && edgeKey(ed.edges[n - 2]) === edgeKey(edge)) {
-    ed.edges.pop();
+    const removed = ed.edges.pop();
+    if (removed && edgeKey(removed) === ed.closedEdge) ed.closedEdge = null;
     ed.retracted = true;
     return 'retract';
   }
@@ -178,11 +158,12 @@ export function editorTryExtend(ed, edge) {
   const tail = verts.find((p) => !(p[0] === shared[0] && p[1] === shared[1]));
 
   // Запрет самопересечений: «хвост» нового ребра не должен касаться уже
-  // проложенной части. Исключение — забор (allowLoop) замыкает петлю: его
-  // хвост совпадает с начальным концом линии.
+  // проложенной части. Исключение — забор (allowLoop): его хвост может
+  // коснуться любой уже пройденной вершины — петля замыкается в любом месте,
+  // не только конец с началом (остальное остаётся «хвостом» — это допустимо)
+  let closing = false;
   if (usedVertices(ed).has(vk(tail))) {
-    const start = startVertex(ed);
-    const closing = ed.allowLoop && n >= 3 && start && vk(start) === vk(tail);
+    closing = ed.allowLoop && n >= 3;
     if (!closing) return 'cross';
   }
 
@@ -190,6 +171,7 @@ export function editorTryExtend(ed, edge) {
   if (n >= ed.maxLength) return 'limit';
 
   ed.edges.push(edge);
+  if (closing) ed.closedEdge = edgeKey(edge);
   return 'extend';
 }
 
@@ -197,8 +179,33 @@ export function editorClear(ed) {
   ed.edges = [];
   ed.firstVertex = null;
   ed.startPending = null;
-  ed.noRestart = false;
+  ed.closedEdge = null;
   ed.cleared = true;
+}
+
+/**
+ * Начало нового жеста рисования: снимает ожидание старта вершины.
+ * Разъединение замкнутой петли работает и в том же жесте.
+ */
+export function editorBeginGesture(ed) {
+  ed.startPending = null;
+}
+
+/**
+ * Замкнут ли забор в петлю: есть замыкающее ребро, и оно ещё в линии.
+ * Петля могла замкнуться в любом месте (не только конец с началом): остальная
+ * часть линии остаётся «хвостом» — это допустимо.
+ */
+export function fenceLoopClosed(ed) {
+  if (!ed.closedEdge) return false;
+  return ed.edges.some((e) => edgeKey(e) === ed.closedEdge);
+}
+
+/** Концы линии для отрисовки указателей: [начало, текущий конец] или null. */
+export function lineEndpoints(ed) {
+  const p = pathVertices(ed);
+  if (p.length === 0) return null;
+  return [p[0], p[p.length - 1]];
 }
 
 // Замкнута ли линия в петлю (минимальная петля — 4 ребра, одна клетка).
@@ -231,21 +238,24 @@ export function nearestVertex(px, py, board, cell, radiusCells = 0.45) {
  * Вершинный шаг рисования: действие редактора для вершины сетки под курсором.
  *
  * Модель «ведём вершина за вершиной»: линия следует за указателем по узлам
- * сетки, поэтому вести её удобно и отмена становится плавной — достаточно
- * коснуться любой уже пройденной вершины, и линия обрежется до неё.
+ * сетки, поэтому вести её удобно и отмена плавная.
  *
  * - пустая линия: первое касание фиксирует стартовую вершину ('start'),
  *   смежное касание проводит первое ребро ('extend');
  * - вершина не на линии и смежна текущему концу — продолжение ('extend');
  * - вершина — текущий конец — ничего (готовы продолжать);
- * - вершина — середина линии — обрезка до неё ('cut');
- * - вершина — начало линии: забор замыкает петлю ('closed'), остальные
- *   линии стираются полностью ('clear');
- * - ребро на границе поля — 'boundary' (сообщение ставит вызывающий слой).
+ * - вершина прямо перед текущим концом — шаг назад ('retract'): отменяет
+ *   последнее ребро, линию можно вести обратно;
+ * - любая другая вершина линии — забор замыкает петлю ('closed'), если она
+ *   смежна текущему концу: замыкать можно не только конец с началом, хвост
+ *   от начала до этой вершины остаётся отдельным куском — это допустимо;
+ *   остальные касания своих вершин игнорируются: при протяжке к самой себе
+ *   линия не обрывается и не стирается (сброс целиком — кнопка «Очистить»).
  *
- * Завершённая петля игнорирует вершины (линия готова; изменить её можно
- * кнопками «Очистить»/«Отменить»). После стирания линия не начинается
- * заново в том же жесте (флаг noRestart снимает начало следующего жеста).
+ * Замкнутая петля: касание концов замыкающего ребра (последней точки петли)
+ * разъединяет петлю с конца ('retract') — в том же жесте, без отпускания
+ * кнопки; остальные вершины игнорируются. Изменить её можно также кнопкой
+ * «Очистить».
  *
  * canExtend(edge) — внешний запрет (например, ребро занято другой линией);
  * при отказе возвращает 'blocked', сообщение ставит сам canExtend.
@@ -255,15 +265,12 @@ export function editorPointerStep(ed, vertex, canExtend = () => true) {
   const n = ed.edges.length;
 
   const tryExtend = (edge) => {
-    if (isBoundaryEdge(edge, ed)) return 'boundary';
     if (!canExtend(edge)) return 'blocked';
     return editorTryExtend(ed, edge);
   };
 
   // Линия ещё не начата: первое касание — стартовая вершина
   if (n === 0) {
-    // Стерта в текущем жесте: новое начало — только со следующего нажатия
-    if (ed.noRestart) return null;
     if (!ed.startPending) {
       ed.startPending = [vx, vy];
       return 'start';
@@ -279,10 +286,20 @@ export function editorPointerStep(ed, vertex, canExtend = () => true) {
     return res;
   }
 
-  // Завершённая петля: линия готова, вершины игнорируются — иначе повторное
-  // касание той же вершины (drag ещё не отпущен) стёрло бы только что
-  // замкнутую петлю
-  if (isLoopClosed(ed)) return null;
+  // Замкнутая петля: касание концов замыкающего ребра (последней точки
+  // петли) разъединяет петлю с конца — в том же жесте, без отпускания
+  // кнопки; остальные вершины игнорируются
+  if (fenceLoopClosed(ed)) {
+    const p = pathVertices(ed);
+    const i = p.findIndex((q) => q[0] === vx && q[1] === vy);
+    if (i === p.length - 1 || i === p.length - 2) {
+      const removed = ed.edges.pop();
+      if (removed && edgeKey(removed) === ed.closedEdge) ed.closedEdge = null;
+      ed.retracted = true;
+      return 'retract';
+    }
+    return null;
+  }
 
   const path = pathVertices(ed);
   const head = path[n];
@@ -294,25 +311,22 @@ export function editorPointerStep(ed, vertex, canExtend = () => true) {
     return tryExtend(edgeBetween(head, [vx, vy]));
   }
 
-  // Текущий конец — продолжать некуда, ждём следующего касания
-  if (idx === n) return null;
-
-  // Начало линии: забор замыкает петлю, остальные линии стираются
-  if (idx === 0) {
-    if (ed.allowLoop && n >= 3 && verticesAdjacent(head, path[0])) {
-      const res = tryExtend(edgeBetween(head, path[0]));
-      if (res === 'extend') return 'closed';
-    }
-    ed.edges = [];
-    ed.firstVertex = null;
-    ed.startPending = null;
-    ed.noRestart = true;
+  // Вершина прямо перед текущим концом — шаг назад: отменяем последнее
+  // ребро, линию можно вести обратно
+  if (idx === n - 1) {
+    const removed = ed.edges.pop();
+    if (removed && edgeKey(removed) === ed.closedEdge) ed.closedEdge = null;
     ed.retracted = true;
-    return 'clear';
+    return 'retract';
   }
 
-  // Середина линии: плавная отмена — обрезаем до коснувшейся вершины
-  ed.edges.length = idx;
-  ed.retracted = true;
-  return 'cut';
+  // Любая вершина линии: забор замыкает петлю, если вершина смежна текущему
+  // концу — замыкать можно не только конец с началом (партия от 26.12.2026);
+  // хвост от начала до этой вершины остаётся отдельным куском — это допустимо.
+  // Остальные касания своих вершин игнорируются — линия не обрывается
+  if (ed.allowLoop && n >= 3 && verticesAdjacent(head, path[idx])) {
+    const res = tryExtend(edgeBetween(head, path[idx]));
+    if (res === 'extend') return 'closed';
+  }
+  return null;
 }

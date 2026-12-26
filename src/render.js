@@ -7,6 +7,7 @@
 // и пара выбора.
 
 import { scoreSourceParts } from './scoring.js';
+import { fenceLoopClosed, lineEndpoints } from './lines.js';
 
 export const VIEW = { w: 560, h: 790 };
 
@@ -16,11 +17,12 @@ const SLOT = { w: 136, h: 66, gap: 16, y: 716 };
 const SLOT_X0 = (VIEW.w - (SLOT.w * 2 + SLOT.gap)) / 2; // 136 — два слота по центру, узкие и близкие
 const INFO = { y: 638, h: 66 }; // панель информации: ширина = ширине поля, высота = высоте карточек
 // Бар прогресса ходов: между карточкой «Далее» и полем; ширина — ровно как
-// у игрового поля (x и w берутся из boardRect при отрисовке).
-const BAR = { y: 171, h: 24 };
-// Верхний ряд над полем: блок «Осталось» (40% ширины ряда) и карточка
+// у игрового поля (x и w берутся из boardRect при отрисовке). Низкий бар,
+// над засечками — крупные иконки линий.
+const BAR = { y: 181, h: 14 };
+// Верхний ряд над полем: блок «Ход» (40% ширины ряда) и карточка
 // «Далее» (60%); ряд тянется на ширину игрового поля.
-const TOP_ROW = { y: 92, h: 62, gap: 12, remainFrac: 0.4 };
+const TOP_ROW = { y: 92, h: 62, gap: 12, moveFrac: 0.4 };
 
 export const COLORS = {
   bg: '#f6f1e7',
@@ -103,7 +105,8 @@ export function hitTest(px, py, state) {
     if (inRect(px, py, a.confirm)) return { type: 'lineConfirm' };
     if (inRect(px, py, a.clear)) return { type: 'lineClear' };
   }
-  // Момент открытия линии: карточка линии нажимается как блок — выбор
+  // Момент открытия линии: карточка информационная — линия в фокусе с
+  // момента открытия, выбирать её не нужно
   if (state.pendingLine && inRect(px, py, lineCardRect())) {
     return { type: 'lineCard' };
   }
@@ -131,15 +134,15 @@ export function render(ctx, state, blocksById) {
   drawTray(ctx, state, blocksById);
 }
 
-/** Прямоугольники верхнего ряда: блок «Осталось» (40% ширины) и карточка
+/** Прямоугольники верхнего ряда: блок «Ход» (40% ширины) и карточка
  *  «Далее» (60%); ряд занимает ширину игрового поля. */
 function topRowRects(state) {
   const board = boardRect(state);
   const inner = board.w - TOP_ROW.gap;
-  const remainW = Math.round(inner * TOP_ROW.remainFrac);
+  const moveW = Math.round(inner * TOP_ROW.moveFrac);
   return {
-    remain: { x: board.x, y: TOP_ROW.y, w: remainW, h: TOP_ROW.h },
-    next: { x: board.x + remainW + TOP_ROW.gap, y: TOP_ROW.y, w: inner - remainW, h: TOP_ROW.h },
+    move: { x: board.x, y: TOP_ROW.y, w: moveW, h: TOP_ROW.h },
+    next: { x: board.x + moveW + TOP_ROW.gap, y: TOP_ROW.y, w: inner - moveW, h: TOP_ROW.h },
   };
 }
 
@@ -152,15 +155,17 @@ function drawTopBar(ctx, state, blocksById) {
   ctx.fillText(`Очки: ${state.score} / ${state.target}`, VIEW.w - 40, 70);
 
   const row = topRowRects(state);
-  drawRemainCard(ctx, state, row.remain);
+  drawMoveCard(ctx, state, row.move);
   drawPreviewCard(ctx, state, blocksById, row.next);
 }
 
 /**
- * Блок «Осталось»: сверху фраза «Осталось:», под ней X/N — сколько ходов
- * осталось (X) из общего числа ходов уровня (N).
+ * Блок «Ход»: сверху фраза «Ход:», под ней X/N — какой по счёту это ход (X)
+ * из общего числа ходов уровня (N). Текущий ход — тот, что играется сейчас:
+ * уже сделано ходов (movesTotal - movesLeft), значит сейчас X = сделано + 1.
+ * Когда ходы закончились, показываем последний ход, а не лишний.
  */
-function drawRemainCard(ctx, state, r) {
+function drawMoveCard(ctx, state, r) {
   ctx.fillStyle = COLORS.panel;
   ctx.strokeStyle = COLORS.panelEdge;
   ctx.lineWidth = 1.5;
@@ -169,24 +174,30 @@ function drawRemainCard(ctx, state, r) {
   ctx.stroke();
   ctx.lineWidth = 1;
 
+  const done = state.movesTotal - state.movesLeft;
+  const current = Math.min(done + 1, state.movesTotal);
+
   ctx.fillStyle = COLORS.textDim;
   ctx.font = `12px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('Осталось:', r.x + r.w / 2, r.y + 16);
+  ctx.fillText('Ход:', r.x + r.w / 2, r.y + 16);
 
   ctx.fillStyle = COLORS.text;
   ctx.font = `20px ${FONT}`;
   ctx.textBaseline = 'middle';
-  ctx.fillText(`${state.movesLeft}/${state.movesTotal}`, r.x + r.w / 2, r.y + 40);
+  ctx.fillText(`${current}/${state.movesTotal}`, r.x + r.w / 2, r.y + 40);
   ctx.textBaseline = 'alphabetic';
 }
 
 /**
  * Бар прогресса ходов с засечками линий: каждая засечка — линия из конфига
  * уровня; позиция — порог открытия (afterPlacements) среди всех ходов.
- * Цвет: серый — ещё закрыта, синяя — доступна, зелёная — размещена.
- * Ширина бара — ровно как у игрового поля; на засечке — иконка линии.
+ * Границы бара и засечки — одной толщины и одного цвета; засечки не выходят
+ * за границу бара. Состояние линии показывает иконка над засечкой: серый —
+ * ещё закрыта, синяя — доступна, зелёная — размещена.
+ * Ширина бара — ровно как у игрового поля; иконка линии — выше бара,
+ * по центру своей засечки.
  */
 function drawMoveBar(ctx, state) {
   const board = boardRect(state);
@@ -210,18 +221,20 @@ function drawMoveBar(ctx, state) {
   for (const p of state.linePlan) {
     if (!state.movesTotal) continue;
     const x = board.x + (Math.min(p.after, state.movesTotal) / state.movesTotal) * board.w;
-    const color = p.done ? COLORS.good : p.unlocked ? COLORS.accent : COLORS.textDim;
-    // Засечка: ровно по высоте бара
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2.5;
+    // Засечка: та же толщина и цвет, что и граница бара; не выходит за его
+    // границу (внутренний отступ на половину обводки)
+    ctx.strokeStyle = COLORS.panelEdge;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(x, BAR.y);
-    ctx.lineTo(x, BAR.y + BAR.h);
+    ctx.moveTo(x, BAR.y + 1);
+    ctx.lineTo(x, BAR.y + BAR.h - 1);
     ctx.stroke();
-    // Иконка линии на баре: по центру засечки (дорога, река, забор)
-    ctx.font = `10px ${FONT}`;
+    // Иконка линии: крупная, выше бара, по центру своей засечки; цвет —
+    // состояние линии (серый/синий/зелёный)
+    ctx.fillStyle = p.done ? COLORS.good : p.unlocked ? COLORS.accent : COLORS.textDim;
+    ctx.font = `16px ${FONT}`;
     ctx.textBaseline = 'middle';
-    ctx.fillText(LINE_GLYPHS[p.type] ?? '', x, BAR.y + BAR.h / 2);
+    ctx.fillText(LINE_GLYPHS[p.type] ?? '', x, BAR.y - 10);
     ctx.textBaseline = 'alphabetic';
   }
   ctx.lineWidth = 1;
@@ -285,7 +298,10 @@ function drawBoard(ctx, state) {
   // Область размещения текущего хода: слегка синие плитки внутри клеток
   // (без сообщений). Плитка почти на всю клетку, но не доходит до границ —
   // цвета не пересекаются: между соседними клетками остаётся просвет травы.
-  const area = state.activeArea?.mask;
+  // Пока открыт момент линии или линия conductingется, блоки не размещаются
+  // — синяя область не подсвечивается, чтобы не вводить в заблуждение
+  const area =
+    state.activeLine || state.pendingLine ? null : state.activeArea?.mask;
   if (area) {
     const pad = Math.max(2, Math.round(b.cell * 0.1));
     const size = b.cell - pad * 2;
@@ -355,7 +371,31 @@ function drawLines(ctx, state) {
 
   // Текущая проводимая линия (полупрозрачно)
   const ed = state.activeLine ? state.editors[state.activeLine] : null;
-  if (ed) stroke(ed.edges, COLORS.line[state.activeLine], 0.75);
+  if (ed) {
+    stroke(ed.edges, COLORS.line[state.activeLine], 0.75);
+    // Указатели концов: начало — белая точка с цветным кольцом, конец —
+    // цветная точка с белой обводкой; видно, где линия началась и куда
+    // продолжится, если вести дальше
+    const ends = lineEndpoints(ed);
+    if (ends) {
+      const color = COLORS.line[state.activeLine];
+      const r = Math.max(3.5, Math.round(cell * 0.11));
+      const dot = (v, fill, ring, ringWidth) => {
+        ctx.beginPath();
+        ctx.arc(b.x + v[0] * cell, b.y + v[1] * cell, r, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        if (ring) {
+          ctx.strokeStyle = ring;
+          ctx.lineWidth = ringWidth;
+          ctx.stroke();
+          ctx.lineWidth = 1;
+        }
+      };
+      dot(ends[0], '#ffffff', color, 2.5); // начало
+      dot(ends[1], color, '#ffffff', 2); // текущий конец
+    }
+  }
 }
 
 function drawBlocks(ctx, state, blocksById) {
@@ -406,7 +446,7 @@ function drawGain(ctx, state) {
   const v = state.lastGain.total;
   const fontPx = Math.round(b.cell * 0.375);
   let py = b.y + state.lastGain.y * b.cell - Math.round(b.cell * 0.125);
-  // Верхний ряд: +N не заходит под блок «Осталось»/карточку «Далее» — рисуем внутри клетки
+  // Верхний ряд: +N не заходит под блок «Ход»/карточку «Далее» — рисуем внутри клетки
   if (py - fontPx < TOP_ROW.y + TOP_ROW.h + 2) {
     py = b.y + (state.lastGain.y + 1) * b.cell - Math.round(b.cell * 0.12);
   }
@@ -433,7 +473,7 @@ function drawTray(ctx, state, blocksById) {
   // справа от неё; повторное нажатие на карточку снимает выбор
   if (state.activeLine) {
     drawLineCard(ctx, state.activeLine, true);
-    drawLineActionButtons(ctx);
+    drawLineActionButtons(ctx, state);
     return;
   }
 
@@ -497,14 +537,23 @@ function drawLineCard(ctx, type, selected) {
 
 /**
  * Кнопки проведения линии на canvas: «Очистить» слева от карточки линии и
- * «Подтвердить» (акцентная) справа. Кнопка «Пропустить» убрана: линия
- * проведения обязательна, пока не подтверждена (партия от 20.12.2026).
+ * «Подтвердить» справа. «Подтвердить» подсвечена акцентом только когда
+ * подтверждение возможно — линия нарисована как минимум из двух рёбер (одно
+ * ребро — слишком рано) и забор замкнут в петлю; иначе кнопка рисуется
+ * нейтральным неактивным видом. Кнопка «Пропустить» убрана: линия проведения
+ * обязательна, пока не подтверждена (партия от 20.12.2026).
  */
-function drawLineActionButtons(ctx) {
+function drawLineActionButtons(ctx, state) {
   const a = lineActionRects();
+  const ed = state.activeLine ? state.editors[state.activeLine] : null;
+  const canConfirm = Boolean(
+    ed &&
+      ed.edges.length >= 2 &&
+      (state.activeLine !== 'fence' || fenceLoopClosed(ed)),
+  );
   const defs = [
-    { r: a.confirm, label: 'Подтвердить', accent: true },
-    { r: a.clear, label: 'Очистить', accent: false },
+    { r: a.confirm, label: 'Подтвердить', accent: canConfirm, dim: !canConfirm },
+    { r: a.clear, label: 'Очистить', accent: false, dim: false },
   ];
   for (const d of defs) {
     ctx.fillStyle = d.accent ? COLORS.accentBg : COLORS.panel;
@@ -517,7 +566,7 @@ function drawLineActionButtons(ctx) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `12px ${FONT}`;
-    ctx.fillStyle = d.accent ? COLORS.accent : COLORS.text;
+    ctx.fillStyle = d.accent ? COLORS.accent : d.dim ? COLORS.textDim : COLORS.text;
     ctx.fillText(d.label, d.r.x + d.r.w / 2, d.r.y + d.r.h / 2);
     ctx.textBaseline = 'alphabetic';
   }

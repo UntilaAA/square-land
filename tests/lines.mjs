@@ -10,7 +10,10 @@ const {
   editorTryExtend,
   editorPointerStep,
   editorClear,
+  editorBeginGesture,
   isLoopClosed,
+  fenceLoopClosed,
+  lineEndpoints,
   nearestVertex,
 } = await import('../src/lines.js');
 
@@ -133,24 +136,27 @@ const {
   assert.equal(editorPointerStep(ed, [2, 2]), 'extend');
   assert.equal(editorPointerStep(ed, [1, 2]), 'extend');
   assert.equal(ed.edges.length, 3);
-  // Касание промежуточной вершины — обрезка линии до неё
-  assert.equal(editorPointerStep(ed, [2, 1]), 'cut');
-  assert.equal(ed.edges.length, 1);
-  // Касание начальной вершины — стирание линии
-  assert.equal(editorPointerStep(ed, [1, 1]), 'clear');
-  assert.equal(ed.edges.length, 0);
+  // Касание промежуточной вершины — игнорируется: линия не обрезается
+  assert.equal(editorPointerStep(ed, [2, 1]), null);
+  assert.equal(ed.edges.length, 3);
+  // Касание начальной вершины — игнорируется: линия не стирается
+  assert.equal(editorPointerStep(ed, [1, 1]), null);
+  assert.equal(ed.edges.length, 3);
 }
 
-// 7b. Границы поля: рёбра на внешней границе запрещены
+// 7b. Границы поля: рёбра на внешней границе разрешены (партия от 26.12.2026)
 {
   const ed = createLineEditor(10, { width: 5, height: 5 });
   assert.equal(editorPointerStep(ed, [1, 0]), 'start');
-  // h(1,0) — ребро верхней границы поля: отказ
-  assert.equal(editorPointerStep(ed, [2, 0]), 'boundary');
-  assert.equal(ed.edges.length, 0);
-  // Внутреннее ребро, касающееся пограничной вершины, разрешено
-  assert.equal(editorPointerStep(ed, [1, 1]), 'extend');
-  assert.deepEqual(ed.edges[0], { o: 'v', x: 1, y: 0 });
+  // h(1,0) — ребро верхней границы поля: теперь разрешено
+  assert.equal(editorPointerStep(ed, [2, 0]), 'extend');
+  assert.deepEqual(ed.edges[0], { o: 'h', x: 1, y: 0 });
+  // Продолжение вдоль верхней границы
+  assert.equal(editorPointerStep(ed, [3, 0]), 'extend');
+  assert.equal(ed.edges.length, 2);
+  // Спуск с границы внутрь поля — тоже можно
+  assert.equal(editorPointerStep(ed, [3, 1]), 'extend');
+  assert.equal(ed.edges.length, 3);
 }
 
 // 7c. Забор замыкает петлю касанием начальной вершины
@@ -165,15 +171,15 @@ const {
   assert.equal(isLoopClosed(ed), true);
 }
 
-// 7d. Дорога (без allowLoop): касание начала стирает линию, а не замыкает петлю
+// 7d. Дорога (без allowLoop): касание начала не замыкает петлю и не стирает линию
 {
   const ed = createLineEditor(10, { width: 5, height: 5 });
   editorPointerStep(ed, [1, 1]);
   editorPointerStep(ed, [2, 1]);
   editorPointerStep(ed, [2, 2]);
   editorPointerStep(ed, [1, 2]);
-  assert.equal(editorPointerStep(ed, [1, 1]), 'clear');
-  assert.equal(ed.edges.length, 0);
+  assert.equal(editorPointerStep(ed, [1, 1]), null);
+  assert.equal(ed.edges.length, 3);
 }
 
 // 7e. Внешний запрет (ребро занято другой линией) — 'blocked'
@@ -184,8 +190,8 @@ const {
   assert.equal(ed.edges.length, 0);
 }
 
-// 7f. Замкнутая петля игнорирует вершины: повторное касание (drag ещё не
-// отпущен) не стирает и не обрезает готовую петлю
+// 7f. Замкнутая петля игнорирует вершины, кроме концов замыкающего ребра:
+// повторное касание точки замыкания ничего не стирает и не обрезает
 {
   const ed = createLineEditor(8, { width: 5, height: 5, allowLoop: true });
   editorPointerStep(ed, [1, 1]);
@@ -200,19 +206,101 @@ const {
   assert.equal(isLoopClosed(ed), true);
 }
 
-// 7g. После стирания линия не начинается заново в том же жесте
-// (защита от «хвостика» при перетягивании указателя за начало линии)
+// 7h. Разъединение замкнутого забора с конца БЕЗ отпускания кнопки: касание
+// концов замыкающего ребра (последней точки петли) отменяет это ребро —
+// в том же жесте
+{
+  const ed = createLineEditor(8, { width: 5, height: 5, allowLoop: true });
+  editorPointerStep(ed, [1, 1]);
+  editorPointerStep(ed, [2, 1]);
+  editorPointerStep(ed, [2, 2]);
+  editorPointerStep(ed, [1, 2]);
+  editorPointerStep(ed, [1, 1]); // замыкание
+  assert.equal(isLoopClosed(ed), true);
+  // Тот же жест: касание последней точки петли (1,2) — разъединяем с конца
+  assert.equal(editorPointerStep(ed, [1, 2]), 'retract');
+  assert.equal(ed.edges.length, 3);
+  assert.equal(isLoopClosed(ed), false);
+  // Продолжение от конца (1,1) снова замыкает петлю — 'closed'
+  assert.equal(editorPointerStep(ed, [1, 1]), 'closed');
+  assert.equal(ed.edges.length, 4);
+  assert.equal(isLoopClosed(ed), true);
+  // Новый жест — разъединение работает так же
+  editorBeginGesture(ed);
+  assert.equal(editorPointerStep(ed, [1, 2]), 'retract');
+  assert.equal(ed.edges.length, 3);
+  assert.equal(isLoopClosed(ed), false);
+}
+
+// 7i. Шаг назад: касание вершины перед текущим концом отменяет последнее
+// ребро — линию можно вести обратно (без стирания и обрезки середины)
 {
   const ed = createLineEditor(8, { width: 5, height: 5 });
   editorPointerStep(ed, [1, 1]);
   editorPointerStep(ed, [2, 1]);
-  assert.equal(editorPointerStep(ed, [1, 1]), 'clear');
-  assert.equal(ed.edges.length, 0);
-  assert.equal(editorPointerStep(ed, [2, 1]), null); // в том же жесте — нельзя
-  assert.equal(editorPointerStep(ed, [1, 2]), null);
-  ed.noRestart = false; // следующий жест (beginLineGesture сбрасывает флаг)
-  assert.equal(editorPointerStep(ed, [1, 2]), 'start');
-  assert.equal(editorPointerStep(ed, [1, 1]), 'extend');
+  editorPointerStep(ed, [2, 2]);
+  editorPointerStep(ed, [3, 2]);
+  assert.equal(editorPointerStep(ed, [2, 2]), 'retract'); // шаг назад
+  assert.equal(ed.edges.length, 2);
+  assert.equal(editorPointerStep(ed, [2, 1]), 'retract'); // ещё шаг назад
+  assert.equal(ed.edges.length, 1);
+  // Продолжение вперёд работает как обычно
+  assert.equal(editorPointerStep(ed, [2, 2]), 'extend');
+  assert.equal(ed.edges.length, 2);
+  // Середина и начало по-прежнему игнорируются (не обрывают линию)
+  assert.equal(editorPointerStep(ed, [1, 1]), null);
+  assert.equal(ed.edges.length, 2);
+}
+
+// 7g. Протяжка к самой себе: начало линии игнорируется (не стирается),
+// вершина перед концом — шаг назад, продолжение от конца работает как обычно
+{
+  const ed = createLineEditor(8, { width: 5, height: 5 });
+  editorPointerStep(ed, [1, 1]);
+  editorPointerStep(ed, [2, 1]);
+  editorPointerStep(ed, [2, 2]);
+  assert.equal(editorPointerStep(ed, [1, 1]), null); // начало — игнор
+  assert.equal(editorPointerStep(ed, [2, 1]), 'retract'); // вершина перед концом — шаг назад
+  assert.equal(ed.edges.length, 1);
+  assert.equal(editorPointerStep(ed, [2, 2]), 'extend'); // продолжить вперёд
+  assert.equal(ed.edges.length, 2);
+  assert.equal(editorPointerStep(ed, [2, 3]), 'extend'); // продолжение от конца (2,2)
+  assert.equal(ed.edges.length, 3);
+}
+
+// 7j. Забор замыкается в любом месте: касание любой вершины линии, смежной
+// текущему концу, замыкает петлю — не только конец с началом. Хвост от
+// начала до этой вершины остаётся отдельным куском — это допустимо
+{
+  const ed = createLineEditor(10, { width: 5, height: 5, allowLoop: true });
+  editorPointerStep(ed, [1, 1]); // старт
+  editorPointerStep(ed, [2, 1]); // ребро 1
+  editorPointerStep(ed, [2, 2]); // ребро 2
+  editorPointerStep(ed, [3, 2]); // ребро 3
+  editorPointerStep(ed, [3, 1]); // ребро 4; конец (3,1) смежен с (2,1)
+  // Касание (2,1) — не начало и не вершина перед концом: замыкаем здесь
+  assert.equal(editorPointerStep(ed, [2, 1]), 'closed');
+  assert.equal(ed.edges.length, 5);
+  assert.equal(fenceLoopClosed(ed), true);
+  // Петля: (2,1)-(2,2)-(3,2)-(3,1)-(2,1); хвост (1,1)-(2,1) — отдельный кусок
+  // Разъединение в новом жесте: касание конца замыкающего ребра (3,1)
+  editorBeginGesture(ed);
+  assert.equal(editorPointerStep(ed, [3, 1]), 'retract');
+  assert.equal(fenceLoopClosed(ed), false);
+  assert.equal(ed.edges.length, 4);
+}
+
+// 7k. Концы линии для указателей: начало и текущий конец
+{
+  const ed = createLineEditor(8, { width: 5, height: 5 });
+  assert.equal(lineEndpoints(ed), null); // пустая линия — нет концов
+  editorPointerStep(ed, [1, 1]);
+  assert.equal(lineEndpoints(ed), null); // только старт жеста — рёбер нет
+  editorPointerStep(ed, [2, 1]);
+  editorPointerStep(ed, [2, 2]);
+  const ends = lineEndpoints(ed);
+  assert.deepEqual(ends[0], [1, 1]);
+  assert.deepEqual(ends[1], [2, 2]);
 }
 
 console.log('Тесты линий: все проверки пройдены ✔');

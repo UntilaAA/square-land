@@ -14,7 +14,7 @@
 // Область показывается на поле слегка синим оттенком; никаких
 // информативных сообщений нигде не выводится.
 
-import { createLineEditor, editorTryExtend, editorPointerStep, editorClear, edgeKey, edgeVertices } from './lines.js';
+import { createLineEditor, editorTryExtend, editorPointerStep, editorClear, editorBeginGesture, edgeKey, edgeVertices, fenceLoopClosed } from './lines.js';
 import { placementScore, buildLineSets } from './scoring.js';
 
 export const LINE_TYPES = ['road', 'river', 'fence'];
@@ -362,6 +362,9 @@ function updatePrompt(state) {
     const p = planEntry(state, type);
     if (!p || p.done || !p.unlocked) continue;
     state.pendingLine = type;
+    // Линия сразу в фокусе: рисовать можно с момента открытия, не нажимая
+    // на карточку выбора
+    state.activeLine = type;
     return;
   }
 }
@@ -375,6 +378,7 @@ function updatePrompt(state) {
 export function skipLinePrompt(state) {
   if (!state.pendingLine) return false;
   state.pendingLine = null;
+  state.activeLine = null; // пропуск момента снимает и фокус линии
   state.message = null;
   updatePrompt(state);
   return true;
@@ -425,6 +429,12 @@ export function confirmLine(state) {
     state.message = 'Сначала проведите линию на поле';
     return false;
   }
+  // Одно ребро — слишком рано: линия ещё не готова (кнопка «Подтвердить»
+  // в этот момент не подсвечена); отказ молчаливый
+  if (ed.edges.length < 2) return false;
+  // Забор обязательно замкнут в петлю: открытый забор подтверждается молча —
+  // без сообщений и уведомлений (партия от 26.12.2026)
+  if (type === 'fence' && !fenceLoopClosed(ed)) return false;
   const edges = ed.edges.map((e) => ({ ...e }));
   if (type === 'fence') state.fences.push(edges);
   else state.lines[type] = edges;
@@ -449,10 +459,7 @@ export function clearCurrentLine(state) {
 /** Начало жеста рисования: отложенная вершина и запрет перезапуска сбрасываются. */
 export function beginLineGesture(state) {
   const ed = currentEditor(state);
-  if (ed) {
-    ed.startPending = null;
-    ed.noRestart = false;
-  }
+  if (ed) editorBeginGesture(ed);
   return true;
 }
 
@@ -460,12 +467,9 @@ export function beginLineGesture(state) {
 function applyLineResult(state, res) {
   if (res === 'limit') state.message = 'Длина линии исчерпана';
   else if (res === 'cross') state.message = 'Линия не может пересекаться сама с собой';
-  else if (res === 'boundary') state.message = 'Линии нельзя проводить по границам поля';
   else if (
     res === 'extend' ||
     res === 'retract' ||
-    res === 'cut' ||
-    res === 'clear' ||
     res === 'closed' ||
     res === 'start'
   ) {
