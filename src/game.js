@@ -16,6 +16,13 @@
 // строкой, ни со второй зоной. Блоки ставятся только в объединение этих
 // двух расположений. Область показывается на поле слегка синим оттенком;
 // никаких информативных сообщений нигде не выводится.
+// Размещение с подтверждением (партия 26.12.2026): первое нажатие ставит блок
+// на поле черновиком — ход не тратится, очки не начисляются; повторное
+// нажатие на черновик подтверждает размещение: ход тратится, очки
+// начисляются, пара смещается и начинается следующий ход. Черновик помечен
+// на поле индикатором подтверждения. Отмена установки — нажатием внизу
+// экрана на слот черновика (выбор снимается) или на другой слот (выбор
+// переключается на новый блок); никаких сообщений не выводится.
 
 import { createLineEditor, editorTryExtend, editorPointerStep, editorClear, editorBeginGesture, edgeKey, edgeVertices, fenceLoopClosed } from './lines.js';
 import { placementScore, buildLineSets } from './scoring.js';
@@ -49,6 +56,7 @@ export function createGameState(level, blocksById, rng = Math.random) {
     rng,
     placements: 0, // сколько блоков размещено (пороги линий, статистика)
     activeArea: null, // область размещения текущего хода: { parts, mask[y][x] }
+    pending: null, // черновик размещения, ждущий подтверждения: { x, y, slot, blockId }
 
     // Линии: план из конфига уровня (порог открытия — в размещениях)
     linePlan: [], // [{ type, after, maxLength, unlocked, done }], отсортирован по порогу
@@ -272,6 +280,8 @@ export function selectSlot(state, index) {
     state.message = 'Линия открыта: проведите её или пропустите';
     return false;
   }
+  // Пока черновик ждёт подтверждения, выбор слотов закрыт: отмена — своим слотом
+  if (state.pending) return false;
   if (!Number.isInteger(index) || index < 0 || index >= PAIR_SIZE) return false;
   state.selectedIndex = index;
   state.inspect = state.pair[index]; // информация о нажатом блоке — внизу
@@ -290,6 +300,14 @@ export function toggleSlot(state, index) {
     return false;
   }
   if (!Number.isInteger(index) || index < 0 || index >= PAIR_SIZE) return false;
+  // Черновик ждёт подтверждения: нажатие внизу экрана отменяет установку —
+  // на слоте черновика (выбор снимается) или на другом слоте (выбор
+  // переключается на новый блок)
+  if (state.pending) {
+    const same = index === state.pending.slot;
+    cancelPending(state);
+    return same ? true : selectSlot(state, index);
+  }
   if (state.selectedIndex === index) {
     state.selectedIndex = null;
     state.inspect = null;
@@ -300,11 +318,12 @@ export function toggleSlot(state, index) {
 }
 
 /**
- * Размещение выбранного блока на свободную клетку.
- * Ход тратится только после успешного размещения (GDD §3.3, §3.4);
- * очки начисляются движком из src/scoring.js. После размещения текущая
- * пара заменяется пред-показанной следующей, а превью — новой парой;
- * проверяются пороги открытия линий.
+ * Размещение выбранного блока на свободную клетку с подтверждением:
+ * первое нажатие ставит черновик (ход и очки не тратятся), повторное
+ * нажатие на черновик подтверждает размещение (GDD §3.3, §3.4): очки
+ * начисляются движком из src/scoring.js, текущая пара заменяется
+ * пред-показанной следующей, а превью — новой парой; проверяются пороги
+ * открытия линий.
  */
 export function placeBlock(state, x, y, blocksById) {
   if (state.status !== 'playing') return false;
@@ -316,11 +335,17 @@ export function placeBlock(state, x, y, blocksById) {
     state.message = 'Линия открыта: проведите её или пропустите';
     return false;
   }
+  if (!inBounds(state, x, y)) return false;
+  // Черновик ждёт подтверждения: нажатие на него подтверждает размещение
+  // и начинает следующий ход; нажатие в другое место молча игнорируется
+  if (state.pending) {
+    if (state.pending.x === x && state.pending.y === y) return confirmPending(state, blocksById);
+    return false;
+  }
   if (state.selectedIndex === null) {
     state.message = 'Сначала выберите один из двух элементов';
     return false;
   }
-  if (!inBounds(state, x, y)) return false;
   if (state.cells[y][x]) {
     state.message = 'Клетка занята — выберите другую';
     return false;
@@ -328,9 +353,30 @@ export function placeBlock(state, x, y, blocksById) {
   // Вне области размещения текущего хода — отказ молча (без сообщений)
   if (!areaAllows(state, x, y)) return false;
 
+  // Черновик: блок встаёт на поле, но ход и очки — только после подтверждения
   const blockId = state.pair[state.selectedIndex];
-
   state.cells[y][x] = blockId;
+  state.pending = { x, y, slot: state.selectedIndex, blockId };
+  state.message = null;
+  return true;
+}
+
+/** Отмена черновика: блок уходит обратно в лоток (без сообщений). */
+function cancelPending(state) {
+  const p = state.pending;
+  if (!p) return false;
+  state.cells[p.y][p.x] = null;
+  state.pending = null;
+  state.selectedIndex = null;
+  state.inspect = null;
+  state.message = null;
+  return true;
+}
+
+/** Подтверждение черновика: очки, расход хода, сдвиг пары и пороги линий. */
+function confirmPending(state, blocksById) {
+  const { x, y, blockId } = state.pending;
+  state.pending = null;
   state.movesLeft -= 1;
   state.placements += 1;
   state.selectedIndex = null;

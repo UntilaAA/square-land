@@ -434,6 +434,30 @@ function drawBlocks(ctx, state, blocksById) {
         ctx.fillText(label, px + cell - pad - 3, py + cell - pad - 4);
         ctx.lineWidth = 1;
       }
+      // Черновик, ждущий подтверждения: пунктирная рамка клетки и значок
+      // с галочкой над блоком — без сообщений и анимаций
+      if (state.pending && state.pending.x === x && state.pending.y === y) {
+        ctx.strokeStyle = COLORS.accent;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.strokeRect(px + 2, py + 2, cell - 4, cell - 4);
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
+        const s = Math.max(14, Math.round(cell * 0.36));
+        const bx = px + cell / 2 - s / 2;
+        const by = py - Math.round(s / 2); // значок наполовину над верхней гранью блока
+        ctx.fillStyle = COLORS.accent;
+        ctx.fillRect(bx, by, s, s);
+        // Галочка штрихами: не зависит от доступности глифов в шрифте
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(2, Math.round(s * 0.16));
+        ctx.beginPath();
+        ctx.moveTo(bx + s * 0.26, by + s * 0.52);
+        ctx.lineTo(bx + s * 0.44, by + s * 0.7);
+        ctx.lineTo(bx + s * 0.76, by + s * 0.32);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
     }
   }
 }

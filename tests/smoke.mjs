@@ -65,6 +65,9 @@ const firstEmpty = (s) => {
 const placeNext = (s, [x, y]) => {
   assert.equal(selectSlot(s, 0), true);
   assert.equal(placeBlock(s, x, y, blocksById), true);
+  assert.ok(s.pending, 'блок поставлен черновиком');
+  assert.equal(placeBlock(s, x, y, blocksById), true); // подтверждение
+  assert.equal(s.pending, null);
 };
 
 // Задать область размещения конкретными клетками (тесты с известной геометрией)
@@ -153,6 +156,12 @@ const setArea = (s, cells) => {
   const blockId = s.pair[1];
   const [px, py] = firstEmpty(s); // клетка в текущей области размещения
   assert.equal(placeBlock(s, px, py, blocksById), true);
+  // До подтверждения ход не тратится и пара не смещается
+  assert.ok(s.pending, 'блок в черновом состоянии');
+  assert.equal(s.movesLeft, level.moves);
+  assert.equal(s.placements, 0);
+  assert.equal(placeBlock(s, px, py, blocksById), true); // подтверждение
+  assert.equal(s.pending, null);
   assert.equal(s.cells[py][px], blockId);
   assert.equal(s.movesLeft, level.moves - 1);
   assert.equal(s.placements, 1);
@@ -161,6 +170,50 @@ const setArea = (s, cells) => {
   assert.equal(s.selectedIndex, null);
   assert.ok(s.nextPair.every((id) => level.blockPool.includes(id)));
   assert.equal(s.nextPair.length, 2);
+}
+
+// 3b. Подтверждение размещения: черновик ждёт второго нажатия на себя;
+//     отмена — нажатием внизу экрана на слот черновика или на другой слот;
+//     всё без сообщений
+{
+  const s = newGame();
+  const [x, y] = firstEmpty(s);
+  assert.equal(selectSlot(s, 0), true);
+  const movesBefore = s.movesLeft;
+  const pairBefore = [...s.pair];
+  assert.equal(placeBlock(s, x, y, blocksById), true);
+  // Черновик на поле: ход не потрачен, очки не начислены, пара на месте
+  assert.equal(s.cells[y][x], s.pair[0]);
+  assert.ok(s.pending && s.pending.x === x && s.pending.y === y);
+  assert.equal(s.movesLeft, movesBefore);
+  assert.equal(s.score, 0);
+  assert.deepEqual(s.pair, pairBefore);
+  assert.equal(s.message, null);
+  // Клик по другой клетке игнорируется молча, черновик не меняется
+  const other = firstEmpty(s);
+  assert.equal(placeBlock(s, other[0], other[1], blocksById), false);
+  assert.equal(s.pending.x, x);
+  // Нажатие на другой слот внизу отменяет установку и переключает выбор
+  assert.equal(toggleSlot(s, 1), true);
+  assert.equal(s.pending, null);
+  assert.equal(s.cells[y][x], null);
+  assert.equal(s.selectedIndex, 1);
+  assert.equal(s.inspect, s.pair[1]);
+  assert.equal(s.message, null);
+  assert.equal(s.movesLeft, movesBefore);
+  // Отмена своим слотом: черновик снимается вместе с выбором
+  assert.equal(selectSlot(s, 0), true);
+  assert.equal(placeBlock(s, x, y, blocksById), true);
+  assert.equal(toggleSlot(s, 0), true);
+  assert.equal(s.pending, null);
+  assert.equal(s.cells[y][x], null);
+  assert.equal(s.selectedIndex, null);
+  // Снова выбор и установка с подтверждением — ход тратится
+  assert.equal(selectSlot(s, 0), true);
+  assert.equal(placeBlock(s, x, y, blocksById), true);
+  assert.equal(placeBlock(s, x, y, blocksById), true);
+  assert.equal(s.movesLeft, movesBefore - 1);
+  assert.equal(s.placements, 1);
 }
 
 // 4. Размещение начисляет очки по источнику блока; очки остаются на блоке
@@ -174,6 +227,7 @@ const setArea = (s, cells) => {
   // Домик рядом с группой (4,4)-(5,4)-(4,5): клетка (5,5).
   // Источник домика в тестах: neighbor8 ×1. Соседей у (5,5) трое → +3
   assert.equal(placeBlock(s, 5, 5, blocksById), true);
+  assert.equal(placeBlock(s, 5, 5, blocksById), true); // подтверждение
   assert.equal(s.cells[5][5], 'house');
   assert.equal(s.movesLeft, level.moves - 1);
   assert.equal(s.score, 3);
@@ -210,6 +264,7 @@ const setArea = (s, cells) => {
   setArea(s, [[5, 5]]);
   selectSlot(s, 0);
   placeBlock(s, 5, 5, blocksById);
+  placeBlock(s, 5, 5, blocksById); // подтверждение
   const expected = placementScore(s.cells, 5, 5, blocksById[s.cells[5][5]], {
     road: new Set(),
     river: new Set(),
@@ -299,6 +354,7 @@ const setArea = (s, cells) => {
   const cell = firstEmpty(s);
   assert.equal(selectSlot(s, 0), true);
   assert.equal(placeBlock(s, cell[0], cell[1], blocksById), true);
+  assert.equal(placeBlock(s, cell[0], cell[1], blocksById), true); // подтверждение
   // Линия всё ещё открыта — её можно провести позже кнопкой
   assert.ok(s.linePlan.find((p) => p.type === 'road').unlocked);
   assert.equal(beginLineDrawing(s, 'road'), true);
@@ -508,6 +564,7 @@ const setArea = (s, cells) => {
   const inside = firstEmpty(s);
   assert.equal(selectSlot(s, 0), true);
   assert.equal(placeBlock(s, inside[0], inside[1], blocksById), true);
+  assert.equal(placeBlock(s, inside[0], inside[1], blocksById), true); // подтверждение
 
   // После размещения область перекроена и снова содержит свободную клетку
   free = 0;
