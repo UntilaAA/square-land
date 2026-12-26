@@ -7,12 +7,15 @@
 // открытия — число размещённых блоков (afterPlacements). Когда порог
 // пройден, линия становится доступна (засечка на баре ходов + кнопка).
 // Линии и очки подключаются из src/lines.js и src/scoring.js.
-// Область размещения (партия 25.12.2026): каждый ход область, куда можно
-// ставить блоки, ограничена. Случайно выбирается один из четырёх вариантов:
-// столбец+строка; две непересекающиеся зоны 3×3; столбец+зона 3×3;
-// строка+зона 3×3 (в вариантах с зоной она не пересекается с линией).
-// Область показывается на поле слегка синим оттенком; никаких
-// информативных сообщений нигде не выводится.
+// Область размещения (партия 26.12.2026): каждый ход область, куда можно
+// ставить блоки, ограничена. Случайно выбираются ДВА расположения: столбец,
+// строка или зона 3×3 — выбираются независимо, повторы возможны (например,
+// два столбца, две строки), но полное совпадение запрещено: второе
+// расположение перебрасывается, если не добавляет ни одной клетки к первому.
+// Зона 3×3 не пересекается с другим раскладом: ни со столбцом, ни со
+// строкой, ни со второй зоной. Блоки ставятся только в объединение этих
+// двух расположений. Область показывается на поле слегка синим оттенком;
+// никаких информативных сообщений нигде не выводится.
 
 import { createLineEditor, editorTryExtend, editorPointerStep, editorClear, editorBeginGesture, edgeKey, edgeVertices, fenceLoopClosed } from './lines.js';
 import { placementScore, buildLineSets } from './scoring.js';
@@ -45,7 +48,7 @@ export function createGameState(level, blocksById, rng = Math.random) {
     message: null,
     rng,
     placements: 0, // сколько блоков размещено (пороги линий, статистика)
-    activeArea: null, // область размещения текущего хода: { variant, parts, mask[y][x] }
+    activeArea: null, // область размещения текущего хода: { parts, mask[y][x] }
 
     // Линии: план из конфига уровня (порог открытия — в размещениях)
     linePlan: [], // [{ type, after, maxLength, unlocked, done }], отсортирован по порогу
@@ -119,7 +122,7 @@ function drawPair(rng, pool) {
 /* ---- Область размещения блоков (случайная каждый ход) ---- */
 
 const AREA_ZONE = 3; // размер зоны 3×3
-const AREA_VARIANTS = ['colRow', 'zoneZone', 'colZone', 'rowZone'];
+const AREA_PARTS = 2; // сколько расположений выбирается на ход
 
 function emptyAreaMask(state) {
   return Array.from({ length: state.height }, () => Array(state.width).fill(false));
@@ -129,6 +132,54 @@ function randInt(rng, n) {
   return Math.floor(rng() * n);
 }
 
+/**
+ * Одно расположение: столбец, строка или зона 3×3. Зона доступна только
+ * на поле, где обе стороны не меньше AREA_ZONE; на меньшем поле — лишь
+ * столбцы и строки.
+ */
+function rollPlacement(state) {
+  const { width, height, rng } = state;
+  const kinds = ['col', 'row'];
+  if (width >= AREA_ZONE && height >= AREA_ZONE) kinds.push('zone');
+  const kind = kinds[randInt(rng, kinds.length)];
+  if (kind === 'col') return { kind: 'col', v: randInt(rng, width) };
+  if (kind === 'row') return { kind: 'row', v: randInt(rng, height) };
+  return {
+    kind: 'zone',
+    x: randInt(rng, width - AREA_ZONE + 1),
+    y: randInt(rng, height - AREA_ZONE + 1),
+  };
+}
+
+function fillPart(state, mask, p) {
+  if (p.kind === 'col') {
+    for (let y = 0; y < state.height; y++) mask[y][p.v] = true;
+  } else if (p.kind === 'row') {
+    for (let x = 0; x < state.width; x++) mask[p.v][x] = true;
+  } else {
+    for (let y = p.y; y < p.y + AREA_ZONE; y++) {
+      for (let x = p.x; x < p.x + AREA_ZONE; x++) mask[y][x] = true;
+    }
+  }
+}
+
+/** Добавляет ли расположение хотя бы одну клетку, которой ещё нет в маске? */
+function addsNewCells(state, mask, p) {
+  if (p.kind === 'col') {
+    for (let y = 0; y < state.height; y++) if (!mask[y][p.v]) return true;
+    return false;
+  }
+  if (p.kind === 'row') {
+    for (let x = 0; x < state.width; x++) if (!mask[p.v][x]) return true;
+    return false;
+  }
+  for (let y = p.y; y < p.y + AREA_ZONE; y++) {
+    for (let x = p.x; x < p.x + AREA_ZONE; x++) if (!mask[y][x]) return true;
+  }
+  return false;
+}
+
+/** Пересекаются ли две зоны 3×3? */
 function zonesOverlap(a, b) {
   return (
     a.x + AREA_ZONE > b.x &&
@@ -138,68 +189,51 @@ function zonesOverlap(a, b) {
   );
 }
 
+/** Пересекается ли расположение p с зоной z? Столбец/строка — по индексу,
+ *  вторая зона — по наложению прямоугольников. */
+function intersectsZone(p, z) {
+  if (p.kind === 'zone') return zonesOverlap(p, z);
+  if (p.kind === 'col') return p.v >= z.x && p.v < z.x + AREA_ZONE;
+  return p.v >= z.y && p.v < z.y + AREA_ZONE;
+}
+
+/** Пересекаются ли два расположения? Ограничение действует только для зон:
+ *  столбец со столбцом, строка со строкой и столбец со строкой могут
+ *  пересекаться произвольно. */
+function partsIntersect(p, q) {
+  if (p.kind === 'zone' && q.kind === 'zone') return zonesOverlap(p, q);
+  const z = p.kind === 'zone' ? p : q.kind === 'zone' ? q : null;
+  if (!z) return false;
+  return intersectsZone(z === p ? q : p, z);
+}
+
 /**
- * Случайная область размещения текущего хода: один из четырёх вариантов.
- * parts — описание частей (для валидации): { kind: 'col'|'row', v } —
- * столбец/строка; { kind: 'zone', x, y } — зона 3×3 (левый верхний угол).
+ * Случайная область размещения текущего хода: AREA_PARTS расположений,
+ * выбранных независимо — повторы возможны (например, два столбца или две
+ * строки), но полное совпадение запрещено: если расположение не добавляет
+ * ни одной клетки к уже отмеченным, оно перебрасывается (до 64 раз).
+ * Зона 3×3 не пересекается с другим расположением — ни со столбцом, ни со
+ * строкой, ни со второй зоной: расположение перебрасывается, если
+ * пересекается с уже выбранным, когда хотя бы одно из них — зона.
+ * Блоки ставятся только в объединение расположений.
+ * parts — описание каждого расположения (для валидации):
+ * { kind: 'col'|'row', v } — столбец/строка; { kind: 'zone', x, y } —
+ * зона 3×3 (левый верхний угол).
  */
 export function rollActiveArea(state) {
-  const { width, height, rng } = state;
-  // Зоны 3×3 возможны только на поле от 4×4; на меньшем поле — столбец+строка
-  const variants = width >= AREA_ZONE + 1 && height >= AREA_ZONE + 1 ? AREA_VARIANTS : ['colRow'];
-  const variant = variants[randInt(rng, variants.length)];
   const mask = emptyAreaMask(state);
   const parts = [];
-
-  const zonePos = () => ({
-    kind: 'zone',
-    x: randInt(rng, width - AREA_ZONE + 1),
-    y: randInt(rng, height - AREA_ZONE + 1),
-  });
-  const fillPart = (p) => {
-    if (p.kind === 'col') {
-      for (let y = 0; y < height; y++) mask[y][p.v] = true;
-    } else if (p.kind === 'row') {
-      for (let x = 0; x < width; x++) mask[p.v][x] = true;
-    } else {
-      for (let y = p.y; y < p.y + AREA_ZONE; y++) {
-        for (let x = p.x; x < p.x + AREA_ZONE; x++) mask[y][x] = true;
-      }
+  for (let i = 0; i < AREA_PARTS; i++) {
+    let p = rollPlacement(state);
+    for (let j = 0; j < 64; j++) {
+      const ok = addsNewCells(state, mask, p) && parts.every((q) => !partsIntersect(p, q));
+      if (ok) break;
+      p = rollPlacement(state);
     }
-  };
-
-  if (variant === 'colRow') {
-    parts.push({ kind: 'col', v: randInt(rng, width) }, { kind: 'row', v: randInt(rng, height) });
-  } else if (variant === 'zoneZone') {
-    // Две зоны, которые не пересекаются (между ними хотя бы один ряд/столбец)
-    const z1 = zonePos();
-    let z2 = zonePos();
-    for (let i = 0; i < 100 && zonesOverlap(z1, z2); i++) z2 = zonePos();
-    parts.push(z1, z2);
-  } else if (variant === 'colZone') {
-    // Зона не пересекается со столбцом: левый край справа от него или правый — слева
-    const c = randInt(rng, width);
-    const candidates = [];
-    for (let x = 0; x <= width - AREA_ZONE; x++) {
-      if (x > c || x + AREA_ZONE - 1 < c) candidates.push(x);
-    }
-    const z = zonePos();
-    z.x = candidates[randInt(rng, candidates.length)];
-    parts.push({ kind: 'col', v: c }, z);
-  } else {
-    // Зона не пересекается со строкой
-    const r = randInt(rng, height);
-    const candidates = [];
-    for (let y = 0; y <= height - AREA_ZONE; y++) {
-      if (y > r || y + AREA_ZONE - 1 < r) candidates.push(y);
-    }
-    const z = zonePos();
-    z.y = candidates[randInt(rng, candidates.length)];
-    parts.push({ kind: 'row', v: r }, z);
+    parts.push(p);
+    fillPart(state, mask, p);
   }
-
-  for (const p of parts) fillPart(p);
-  state.activeArea = { variant, parts, mask };
+  state.activeArea = { parts, mask };
 }
 
 function hasEmptyInArea(state) {

@@ -519,17 +519,26 @@ const setArea = (s, cells) => {
   assert.ok(free > 0, 'после размещения в новой области есть свободная клетка');
 }
 
-// 10. Все четыре варианта области генерируются и соблюдают ограничения
+// 10. Область: два случайных расположения на ход (повторы возможны); маска соответствует частям
 {
   const s = newGame();
   const counts = {};
+  let duplicated = 0;
   const emptyMask = () => Array.from({ length: s.height }, () => Array(s.width).fill(false));
   for (let i = 0; i < 500; i++) {
     game.rollActiveArea(s);
     const a = s.activeArea;
-    counts[a.variant] = (counts[a.variant] ?? 0) + 1;
+    assert.equal(a.parts.length, 2, 'на ход выбирается два расположения');
+    if (a.parts[0].kind === a.parts[1].kind) duplicated += 1;
+    // Полное совпадение запрещено: второе расположение отличается от первого
+    const [p1, p2] = a.parts;
+    const sameSpot =
+      p1.kind === p2.kind &&
+      (p1.kind === 'zone' ? p1.x === p2.x && p1.y === p2.y : p1.v === p2.v);
+    assert.ok(!sameSpot, 'расположения не совпадают полностью');
+    for (const p of a.parts) counts[p.kind] = (counts[p.kind] ?? 0) + 1;
 
-    // Маска точно соответствует частям области
+    // Маска точно соответствует расположениям области
     const mask = emptyMask();
     for (const p of a.parts) {
       if (p.kind === 'col') {
@@ -544,40 +553,42 @@ const setArea = (s, cells) => {
     }
     for (let y = 0; y < s.height; y++) {
       for (let x = 0; x < s.width; x++) {
-        assert.equal(a.mask[y][x], mask[y][x], `маска соответствует частям (${a.variant})`);
+        assert.equal(a.mask[y][x], mask[y][x], 'маска соответствует расположениям');
       }
     }
 
-    // Ограничения вариантов
-    const zones = a.parts.filter((p) => p.kind === 'zone');
-    for (const z of zones) {
-      assert.ok(z.x >= 0 && z.x + 3 <= s.width && z.y >= 0 && z.y + 3 <= s.height, 'зона в пределах поля');
+    // Все расположения в пределах поля
+    for (const p of a.parts) {
+      if (p.kind === 'col') assert.ok(p.v >= 0 && p.v < s.width, 'столбец в пределах поля');
+      if (p.kind === 'row') assert.ok(p.v >= 0 && p.v < s.height, 'строка в пределах поля');
+      if (p.kind === 'zone') {
+        assert.ok(
+          p.x >= 0 && p.x + 3 <= s.width && p.y >= 0 && p.y + 3 <= s.height,
+          'зона в пределах поля'
+        );
+      }
     }
-    if (a.variant === 'zoneZone') {
-      assert.equal(zones.length, 2);
-      const [z1, z2] = zones;
-      const overlap =
-        z1.x + 3 > z2.x && z2.x + 3 > z1.x && z1.y + 3 > z2.y && z2.y + 3 > z1.y;
-      assert.ok(!overlap, 'зоны 3×3 не пересекаются');
-    }
-    if (a.variant === 'colZone') {
-      const col = a.parts.find((p) => p.kind === 'col');
-      const z = zones[0];
-      assert.ok(z.x > col.v || z.x + 2 < col.v, 'зона не пересекается со столбцом');
-    }
-    if (a.variant === 'rowZone') {
-      const row = a.parts.find((p) => p.kind === 'row');
-      const z = zones[0];
-      assert.ok(z.y > row.v || z.y + 2 < row.v, 'зона не пересекается со строкой');
-    }
-    if (a.variant === 'colRow') {
-      assert.ok(a.parts.some((p) => p.kind === 'col') && a.parts.some((p) => p.kind === 'row'));
+
+    // Зона 3×3 не пересекается с другим расположением
+    for (const z of a.parts.filter((p) => p.kind === 'zone')) {
+      for (const p of a.parts) {
+        if (p === z) continue;
+        if (p.kind === 'zone') {
+          const overlap = z.x + 3 > p.x && p.x + 3 > z.x && z.y + 3 > p.y && p.y + 3 > z.y;
+          assert.ok(!overlap, 'зоны не пересекаются');
+        } else if (p.kind === 'col') {
+          assert.ok(p.v < z.x || p.v >= z.x + 3, 'столбец не пересекается с зоной');
+        } else {
+          assert.ok(p.v < z.y || p.v >= z.y + 3, 'строка не пересекается с зоной');
+        }
+      }
     }
   }
-  // Все четыре варианта встречаются при 500 бросках
-  for (const v of ['colRow', 'zoneZone', 'colZone', 'rowZone']) {
-    assert.ok(counts[v] > 0, `вариант "${v}" встречается`);
+  // Все три вида расположений встречаются при 500 бросках и повторы случаются
+  for (const k of ['col', 'row', 'zone']) {
+    assert.ok(counts[k] > 0, `расположение "${k}" встречается`);
   }
+  assert.ok(duplicated > 0, 'повторы расположений встречаются (например, два столбца)');
 }
 
 console.log('Смоук-тест: все проверки пройдены ✔');

@@ -9,20 +9,20 @@
 import { scoreSourceParts } from './scoring.js';
 import { fenceLoopClosed, lineEndpoints } from './lines.js';
 
-export const VIEW = { w: 560, h: 790 };
+export const VIEW = { w: 560, h: 910 };
 
 const CELL_MAX = 96; // максимальный размер клетки при масштабировании
-const BOARD = { x: 80, y: 216, w: 400, h: 400 }; // зона поля; клетка масштабируется под размер поля
-const SLOT = { w: 136, h: 66, gap: 16, y: 716 };
-const SLOT_X0 = (VIEW.w - (SLOT.w * 2 + SLOT.gap)) / 2; // 136 — два слота по центру, узкие и близкие
-const INFO = { y: 638, h: 66 }; // панель информации: ширина = ширине поля, высота = высоте карточек
+const BOARD = { x: 20, y: 214, w: 520, h: 520 }; // зона поля; клетка масштабируется под размер поля
+const SLOT = { w: 160, h: 72, gap: 20, y: 830 };
+const SLOT_X0 = (VIEW.w - (SLOT.w * 2 + SLOT.gap)) / 2; // два слота по центру
+const INFO = { y: 748, h: 70 }; // панель информации: ширина = ширине поля
 // Бар прогресса ходов: между карточкой «Далее» и полем; ширина — ровно как
 // у игрового поля (x и w берутся из boardRect при отрисовке). Низкий бар,
 // над засечками — крупные иконки линий.
-const BAR = { y: 181, h: 14 };
+const BAR = { y: 184, h: 16 };
 // Верхний ряд над полем: блок «Ход» (40% ширины ряда) и карточка
 // «Далее» (60%); ряд тянется на ширину игрового поля.
-const TOP_ROW = { y: 92, h: 62, gap: 12, moveFrac: 0.4 };
+const TOP_ROW = { y: 84, h: 70, gap: 14, moveFrac: 0.4 };
 
 export const COLORS = {
   bg: '#f6f1e7',
@@ -62,9 +62,10 @@ export function boardRect(state) {
   return { x: BOARD.x + (BOARD.w - w) / 2, y: BOARD.y + (BOARD.h - h) / 2, w, h, cell };
 }
 
-function rr(ctx, x, y, w, h, r) {
+// Прямой прямоугольник: скругления убраны у всех элементов (партия 26.12.2026)
+function rect(ctx, x, y, w, h) {
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
+  ctx.rect(x, y, w, h);
 }
 
 function slotRect(i) {
@@ -86,10 +87,10 @@ export function lineCardRect() {
  */
 export function lineActionRects() {
   const r = lineCardRect();
-  const bw = 80;
+  const bw = 88;
   return {
-    clear: { x: r.x - 8 - bw, y: r.y + 9, w: bw, h: 48 },
-    confirm: { x: r.x + r.w + 8, y: r.y + 9, w: bw, h: 48 },
+    clear: { x: r.x - 10 - bw, y: r.y + 10, w: bw, h: 52 },
+    confirm: { x: r.x + r.w + 10, y: r.y + 10, w: bw, h: 52 },
   };
 }
 
@@ -148,11 +149,11 @@ function topRowRects(state) {
 
 function drawTopBar(ctx, state, blocksById) {
   // Очки
-  ctx.font = `17px ${FONT}`;
+  ctx.font = `19px ${FONT}`;
   ctx.fillStyle = COLORS.text;
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'right';
-  ctx.fillText(`Очки: ${state.score} / ${state.target}`, VIEW.w - 40, 70);
+  ctx.fillText(`Очки: ${state.score} / ${state.target}`, VIEW.w - 30, 70);
 
   const row = topRowRects(state);
   drawMoveCard(ctx, state, row.move);
@@ -169,7 +170,7 @@ function drawMoveCard(ctx, state, r) {
   ctx.fillStyle = COLORS.panel;
   ctx.strokeStyle = COLORS.panelEdge;
   ctx.lineWidth = 1.5;
-  rr(ctx, r.x, r.y, r.w, r.h, 10);
+  rect(ctx, r.x, r.y, r.w, r.h);
   ctx.fill();
   ctx.stroke();
   ctx.lineWidth = 1;
@@ -178,15 +179,15 @@ function drawMoveCard(ctx, state, r) {
   const current = Math.min(done + 1, state.movesTotal);
 
   ctx.fillStyle = COLORS.textDim;
-  ctx.font = `12px ${FONT}`;
+  ctx.font = `13px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('Ход:', r.x + r.w / 2, r.y + 16);
+  ctx.fillText('Ход:', r.x + r.w / 2, r.y + 20);
 
   ctx.fillStyle = COLORS.text;
-  ctx.font = `20px ${FONT}`;
+  ctx.font = `24px ${FONT}`;
   ctx.textBaseline = 'middle';
-  ctx.fillText(`${current}/${state.movesTotal}`, r.x + r.w / 2, r.y + 40);
+  ctx.fillText(`${current}/${state.movesTotal}`, r.x + r.w / 2, r.y + 46);
   ctx.textBaseline = 'alphabetic';
 }
 
@@ -204,7 +205,7 @@ function drawMoveBar(ctx, state) {
   ctx.fillStyle = COLORS.panel;
   ctx.strokeStyle = COLORS.panelEdge;
   ctx.lineWidth = 1.5;
-  rr(ctx, board.x, BAR.y, board.w, BAR.h, BAR.h / 2);
+  rect(ctx, board.x, BAR.y, board.w, BAR.h);
   ctx.fill();
   ctx.stroke();
 
@@ -212,7 +213,7 @@ function drawMoveBar(ctx, state) {
   const frac = state.movesTotal > 0 ? Math.min(1, used / state.movesTotal) : 0;
   if (frac > 0) {
     ctx.fillStyle = COLORS.accent;
-    rr(ctx, board.x, BAR.y, Math.max(BAR.h, board.w * frac), BAR.h, BAR.h / 2);
+    rect(ctx, board.x, BAR.y, Math.max(BAR.h, board.w * frac), BAR.h);
     ctx.fill();
   }
 
@@ -232,9 +233,9 @@ function drawMoveBar(ctx, state) {
     // Иконка линии: крупная, выше бара, по центру своей засечки; цвет —
     // состояние линии (серый/синий/зелёный)
     ctx.fillStyle = p.done ? COLORS.good : p.unlocked ? COLORS.accent : COLORS.textDim;
-    ctx.font = `16px ${FONT}`;
+    ctx.font = `18px ${FONT}`;
     ctx.textBaseline = 'middle';
-    ctx.fillText(LINE_GLYPHS[p.type] ?? '', x, BAR.y - 10);
+    ctx.fillText(LINE_GLYPHS[p.type] ?? '', x, BAR.y - 11);
     ctx.textBaseline = 'alphabetic';
   }
   ctx.lineWidth = 1;
@@ -255,17 +256,17 @@ function drawPreviewCard(ctx, state, blocksById, r) {
   ctx.fillStyle = COLORS.panel;
   ctx.strokeStyle = COLORS.panelEdge;
   ctx.lineWidth = 1.5;
-  rr(ctx, cardX, cardY, cardW, cardH, 10);
+  rect(ctx, cardX, cardY, cardW, cardH);
   ctx.fill();
   ctx.stroke();
   ctx.lineWidth = 1;
 
   // Надпись по центру карточки
   ctx.fillStyle = COLORS.textDim;
-  ctx.font = `12px ${FONT}`;
+  ctx.font = `13px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('Далее:', cardX + cardW / 2, cardY + 16);
+  ctx.fillText('Далее:', cardX + cardW / 2, cardY + 20);
 
   // Два блока: иконка и подпись под ней
   const cols = [cardX + cardW * 0.3, cardX + cardW * 0.7];
@@ -274,13 +275,13 @@ function drawPreviewCard(ctx, state, blocksById, r) {
     const block = blocks[i];
     const cx = cols[i];
     ctx.fillStyle = COLORS.text;
-    ctx.font = `20px ${FONT}`;
+    ctx.font = `24px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(block.glyph, cx, cardY + 36);
-    ctx.font = `11px ${FONT}`;
+    ctx.fillText(block.glyph, cx, cardY + 42);
+    ctx.font = `12px ${FONT}`;
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(block.name, cx, cardY + 54);
+    ctx.fillText(block.name, cx, cardY + 64);
   }
 }
 
@@ -288,7 +289,7 @@ function drawBoard(ctx, state) {
   const b = boardRect(state);
   // Рамка поля
   ctx.fillStyle = COLORS.boardEdge;
-  rr(ctx, b.x - 6, b.y - 6, b.w + 12, b.h + 12, 10);
+  rect(ctx, b.x - 6, b.y - 6, b.w + 12, b.h + 12);
   ctx.fill();
 
   // Клетки: всё поле залито одним зелёным цветом
@@ -303,15 +304,15 @@ function drawBoard(ctx, state) {
   const area =
     state.activeLine || state.pendingLine ? null : state.activeArea?.mask;
   if (area) {
-    const pad = Math.max(2, Math.round(b.cell * 0.1));
+    // Плитка закрывает 90% стороны клетки: отступ 5% с каждой стороны,
+    // между соседними клетками остаётся просвет травы (10% клетки)
+    const pad = Math.max(1, Math.round(b.cell * 0.05));
     const size = b.cell - pad * 2;
-    const radius = Math.max(3, Math.round(size * 0.2));
     ctx.fillStyle = 'rgba(74, 144, 217, 0.22)';
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
         if (area[y][x]) {
-          rr(ctx, b.x + x * b.cell + pad, b.y + y * b.cell + pad, size, size, radius);
-          ctx.fill();
+          ctx.fillRect(b.x + x * b.cell + pad, b.y + y * b.cell + pad, size, size);
         }
       }
     }
@@ -402,7 +403,6 @@ function drawBlocks(ctx, state, blocksById) {
   const b = boardRect(state);
   const cell = b.cell;
   const pad = Math.round(cell * 0.1);
-  const radius = Math.round(cell * 0.17);
   const glyphPx = Math.round(cell * 0.54);
   for (let y = 0; y < state.height; y++) {
     for (let x = 0; x < state.width; x++) {
@@ -413,7 +413,7 @@ function drawBlocks(ctx, state, blocksById) {
       const py = b.y + y * cell;
       // Блок: цветная подложка цвета блока + глиф (2D-представление до 3D-фичи)
       ctx.fillStyle = block.color;
-      rr(ctx, px + pad, py + pad, cell - pad * 2, cell - pad * 2, radius);
+      rect(ctx, px + pad, py + pad, cell - pad * 2, cell - pad * 2);
       ctx.fill();
       ctx.font = `${glyphPx}px ${FONT}`;
       ctx.textAlign = 'center';
@@ -492,7 +492,7 @@ function drawTray(ctx, state, blocksById) {
     ctx.fillStyle = selected ? COLORS.accentBg : COLORS.panel;
     ctx.strokeStyle = selected ? COLORS.accent : COLORS.panelEdge;
     ctx.lineWidth = selected ? 3 : 1.5;
-    rr(ctx, r.x, r.y, r.w, r.h, 10);
+    rect(ctx, r.x, r.y, r.w, r.h);
     ctx.fill();
     ctx.stroke();
     ctx.lineWidth = 1;
@@ -500,12 +500,12 @@ function drawTray(ctx, state, blocksById) {
     const block = blocksById[state.pair[i]];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `24px ${FONT}`;
-    ctx.fillText(block.glyph, r.x + r.w / 2, r.y + 24);
+    ctx.font = `28px ${FONT}`;
+    ctx.fillText(block.glyph, r.x + r.w / 2, r.y + 27);
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = COLORS.text;
-    ctx.font = `14px ${FONT}`;
-    ctx.fillText(block.name, r.x + r.w / 2, r.y + 52);
+    ctx.font = `15px ${FONT}`;
+    ctx.fillText(block.name, r.x + r.w / 2, r.y + 58);
     ctx.globalAlpha = 1;
   }
 }
@@ -520,19 +520,19 @@ function drawLineCard(ctx, type, selected) {
   ctx.fillStyle = selected ? COLORS.accentBg : COLORS.panel;
   ctx.strokeStyle = selected ? COLORS.accent : COLORS.panelEdge;
   ctx.lineWidth = selected ? 3 : 1.5;
-  rr(ctx, r.x, r.y, r.w, r.h, 10);
+  rect(ctx, r.x, r.y, r.w, r.h);
   ctx.fill();
   ctx.stroke();
   ctx.lineWidth = 1;
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `24px ${FONT}`;
-  ctx.fillText(LINE_GLYPHS[type] ?? '➖', r.x + r.w / 2, r.y + 24);
+  ctx.font = `28px ${FONT}`;
+  ctx.fillText(LINE_GLYPHS[type] ?? '➖', r.x + r.w / 2, r.y + 27);
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = selected ? COLORS.accent : COLORS.text;
-  ctx.font = `14px ${FONT}`;
-  ctx.fillText(LINE_SHORT[type] ?? '', r.x + r.w / 2, r.y + 52);
+  ctx.font = `15px ${FONT}`;
+  ctx.fillText(LINE_SHORT[type] ?? '', r.x + r.w / 2, r.y + 58);
 }
 
 /**
@@ -559,13 +559,13 @@ function drawLineActionButtons(ctx, state) {
     ctx.fillStyle = d.accent ? COLORS.accentBg : COLORS.panel;
     ctx.strokeStyle = d.accent ? COLORS.accent : COLORS.panelEdge;
     ctx.lineWidth = 1.5;
-    rr(ctx, d.r.x, d.r.y, d.r.w, d.r.h, 10);
+    rect(ctx, d.r.x, d.r.y, d.r.w, d.r.h);
     ctx.fill();
     ctx.stroke();
     ctx.lineWidth = 1;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `12px ${FONT}`;
+    ctx.font = `13px ${FONT}`;
     ctx.fillStyle = d.accent ? COLORS.accent : d.dim ? COLORS.textDim : COLORS.text;
     ctx.fillText(d.label, d.r.x + d.r.w / 2, d.r.y + d.r.h / 2);
     ctx.textBaseline = 'alphabetic';
@@ -603,7 +603,7 @@ function drawInfoPanel(ctx, state, blocksById) {
   ctx.fillStyle = COLORS.panel;
   ctx.strokeStyle = COLORS.panelEdge;
   ctx.lineWidth = 1.5;
-  rr(ctx, r.x, r.y, r.w, r.h, 10);
+  rect(ctx, r.x, r.y, r.w, r.h);
   ctx.fill();
   ctx.stroke();
   ctx.lineWidth = 1;
@@ -611,25 +611,25 @@ function drawInfoPanel(ctx, state, blocksById) {
   // Иконка слева
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `26px ${FONT}`;
+  ctx.font = `30px ${FONT}`;
   ctx.fillStyle = COLORS.text;
-  ctx.fillText(icon, r.x + 30, r.y + r.h / 2);
+  ctx.fillText(icon, r.x + 34, r.y + r.h / 2);
 
   // Название по центру правой части, под названием — описание очков
-  const cx = r.x + 60 + (r.w - 60) / 2;
-  ctx.font = `15px ${FONT}`;
+  const cx = r.x + 68 + (r.w - 68) / 2;
+  ctx.font = `16px ${FONT}`;
   ctx.fillStyle = COLORS.text;
-  ctx.fillText(name, cx, r.y + 26);
+  ctx.fillText(name, cx, r.y + 28);
   if (desc) {
-    ctx.font = `12px ${FONT}`;
+    ctx.font = `13px ${FONT}`;
     ctx.fillStyle = COLORS.textDim;
-    const maxW = r.w - 72;
+    const maxW = r.w - 80;
     if (ctx.measureText(desc).width > maxW) {
       let d = desc;
       while (d.length > 10 && ctx.measureText(`${d}…`).width > maxW) d = d.slice(0, -1);
       desc = `${d}…`;
     }
-    ctx.fillText(desc, cx, r.y + 47);
+    ctx.fillText(desc, cx, r.y + 51);
   }
   ctx.textBaseline = 'alphabetic';
 }
